@@ -3,8 +3,10 @@
 Step 1: canvas + the preprocessed 28x28 image the models will receive.
 Run from the project root: python app/app.py
 
+Step 2: table with every model's predicted digit (load models once, at startup).
+
 TODO:
-- Step 2: table with every model's predicted digit (load models once, at startup).
+
 - Step 3: CNN probability bar chart.
 - Step 4: title, layout, clear button, message for a blank canvas.
 - Deploy to Hugging Face Spaces (it runs app.py with app/requirements.txt).
@@ -13,16 +15,34 @@ TODO:
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # project root, so `src` can be imported
+sys.path.insert(0, str(Path(__file__).resolve().parents[1])) 
 
 import gradio as gr
 import numpy as np
 
 from src.preprocess import to_mnist
 
+import joblib
+from src.evaluate import CLASSICAL, MODELS_DIR, load_cnn, predict_cnn
+from src.preprocess import to_mnist
+
 CANVAS_SIZE = 400
 BRUSH_SIZE = CANVAS_SIZE // 15   # thick strokes, so the digit survives shrinking to 28x28
 
+# Loaded once when starting
+MODELS = {"cnn": load_cnn(MODELS_DIR / "cnn.pt")}
+for name in CLASSICAL:
+    MODELS[name] = joblib.load(MODELS_DIR / f"{name}.joblib")
+
+DISPLAY_NAMES = {
+    "cnn": "CNN",
+    "logreg": "Logistic regression",
+    "random_forest": "Random forest",
+    "knn": "k-NN (PCA)",
+    "svm": "SVM RBF (PCA)",
+}
+
+print("Loaded:", list(MODELS))
 
 def drawing_to_gray(value):
     """Sketchpad value -> grayscale array, dark digit on white (what to_mnist expects).
@@ -44,12 +64,23 @@ def enlarge(img, factor=10):
 
 
 def preprocess(value):
-    """Called on every stroke: returns the enlarged 28x28 image, or None for an empty canvas."""
+    """Called on every stroke: the enlarged 28x28 preview and one row per model."""
+    blank_rows = [[DISPLAY_NAMES[name], "-"] for name in MODELS]
+
     gray = drawing_to_gray(value)
     if gray is None:
-        return None
+        return None, blank_rows
     img = to_mnist(gray)
-    return None if img is None else enlarge(img)
+    if img is None:
+        return None, blank_rows
+
+    x = img.reshape(1, 784).astype(np.float32)
+    rows = []
+    for name, model in MODELS.items():
+        pred = predict_cnn(model, x) if name == "cnn" else model.predict(x)
+        rows.append([DISPLAY_NAMES[name], int(pred[0])])
+
+    return enlarge(img), rows
 
 
 with gr.Blocks() as demo:
@@ -65,7 +96,14 @@ with gr.Blocks() as demo:
         )
         mnist_view = gr.Image(label="What the models see (28x28)", image_mode="L")
 
-    sketchpad.change(preprocess, inputs=sketchpad, outputs=mnist_view)
+        predictions = gr.Dataframe(
+            headers=["Model", "Prediction"],
+            value=[[DISPLAY_NAMES[name], "-"] for name in MODELS],
+            label="Predictions",
+            interactive=False,
+        )
+
+    sketchpad.change(preprocess, inputs=sketchpad, outputs=[mnist_view, predictions])
 
 
 if __name__ == "__main__":
