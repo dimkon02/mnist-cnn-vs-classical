@@ -7,3 +7,5 @@ app_file: app/app.py
 ---
 
 Draw a digit and compare a CNN with classical ML models trained on MNIST.
+
+Code: [github.com/dimkon02/mnist-cnn-vs-classical](https://github.com/dimkon02/mnist-cnn-vs-classical)
